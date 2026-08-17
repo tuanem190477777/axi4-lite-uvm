@@ -669,12 +669,12 @@ class axi_lite_coverage extends uvm_subscriber #(axi_lite_item);
         transfer_coverage = new();
     endfunction
 
-    function void write(axi_lite_item item);
+    function void write(axi_lite_item t);
         transfer_coverage.sample(
-            item.is_write,
-            item.addr,
-            item.response,
-            item.strb
+            t.is_write,
+            t.addr,
+            t.response,
+            t.strb
         );
     endfunction
 
