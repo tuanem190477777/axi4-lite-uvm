@@ -1,0 +1,10 @@
++incdir+../vip
++incdir+../env
++incdir+../tests
+../rtl/axi4_lite_slave.sv
+../vip/axi4_lite_if.sv
+../vip/axi4_lite_sva.sv
+../vip/axi_lite_vip_pkg.sv
+../env/axi_lite_env_pkg.sv
+../tests/axi_lite_test_pkg.sv
+../tb/tb_top.sv
