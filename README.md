@@ -1,10 +1,6 @@
-# AXI4-Lite Slave UVM Verification
+# AXI4-Lite UVM VIP and Slave Verification
 
-## Overview
-
-This project implements and verifies a 32-bit AXI4-Lite slave with four memory-mapped registers. The RTL supports independent write-address and write-data channels, byte write strobes, read and write responses, backpressure and error responses for invalid addresses.
-
-The verification environment is built with UVM 1.2 and includes constrained-random sequences, a protocol driver, passive monitor, reference-model scoreboard, SystemVerilog Assertions and functional coverage.
+A reusable UVM 1.2 agent (VIP) for AXI4-Lite, used here to verify a 32-bit slave with four registers.
 
 ## Register Map
 
@@ -29,47 +25,50 @@ Valid accesses return `OKAY`. Invalid or misaligned addresses return `SLVERR`.
 
 Every channel completes a transfer when both `VALID` and `READY` are high on a rising clock edge.
 
-## UVM Architecture
+## Architecture
 
 ```text
-Sequence
-   |
-Sequencer
-   |
-Driver ---> AXI4-Lite Interface ---> DUT
-                                      |
-Monitor ------------------------------+
-   |
-   +--> Scoreboard
-   |
-   +--> Functional Coverage
+axi_lite_*_test
+  axi_lite_env
+    axi_lite_agent            (active or passive, set by axi_lite_config)
+      sequencer -> driver  ->  axi4_lite_if  ->  DUT
+      monitor   <------------  axi4_lite_if
+        +-> coverage
+    axi_lite_scoreboard <- monitor
 ```
 
-## UVM Components
+## Files
 
-- `axi_lite_item`: sequence item containing operation, address, data, strobe and delays
-- `axi_lite_sequence`: directed and constrained-random stimulus
-- `axi_lite_sequencer`: sequence-to-driver transaction channel
-- `axi_lite_driver`: drives all five AXI4-Lite channels
-- `axi_lite_monitor`: reconstructs completed read and write transactions
-- `axi_lite_agent`: contains the sequencer, driver and monitor
-- `axi_lite_scoreboard`: maintains and checks a four-register reference model
-- `axi_lite_coverage`: samples operation, address, response and write-strobe coverage
-- `axi_lite_env`: connects the agent, scoreboard and coverage subscriber
-- `axi_lite_test`: runs the sequence and reports the final result
+```text
+rtl/    axi4_lite_slave.sv        design under test
+vip/    axi4_lite_if.sv           interface
+        axi4_lite_sva.sv          protocol assertions
+        axi_lite_vip_pkg.sv       package of the reusable agent
+        axi_lite_config.svh       settings: interface, active/passive, coverage
+        axi_lite_item.svh         transaction
+        axi_lite_sequencer.svh
+        axi_lite_driver.svh
+        axi_lite_monitor.svh
+        axi_lite_coverage.svh
+        axi_lite_agent.svh
+        axi_lite_seq_lib.svh      register, strobe, error and random sequences
+env/    axi_lite_env_pkg.sv       scoreboard and environment
+tests/  axi_lite_test_pkg.sv      base test and five tests
+tb/     tb_top.sv                 clock, reset, DUT, assertions
+sim/    filelist.f, run_xrun.sh, eda_testbench.sv
+```
 
-## Verification Plan
+## Tests
 
 | Test | Purpose |
 |---|---|
-| Reset reads | Verify all register reset values |
-| Directed writes | Write boundary and representative values |
-| Directed reads | Compare all registers against the reference model |
-| Partial write | Verify byte updates using `WSTRB` |
-| Invalid accesses | Verify `SLVERR` for unmapped and misaligned addresses |
-| Independent AW/W delays | Verify independent write-address and write-data channels |
-| Backpressure | Delay `BREADY` and `RREADY` while responses remain stable |
-| Random traffic | Execute 50 constrained-random valid transfers |
+| `axi_lite_register_test` | Reset values, write and read back of every register |
+| `axi_lite_strobe_test` | All 15 non-zero `WSTRB` patterns |
+| `axi_lite_error_test` | `SLVERR` for misaligned and unmapped addresses, registers unchanged |
+| `axi_lite_random_test` | Constrained-random traffic, length set by `+NUM_ITEMS=<n>` (200) |
+| `axi_lite_full_test` | All sequences in one run (default) |
+
+Every test checks that the scoreboard received as many transfers as the driver sent.
 
 ## Assertions
 
@@ -79,61 +78,45 @@ Monitor ------------------------------+
 - Read address remains stable while `ARVALID=1` and `ARREADY=0`
 - Read data and response remain stable while `RVALID=1` and `RREADY=0`
 
-## Project Structure
+## Results
 
-```text
-axi4_lite_uvm_verification/
-├── design.sv
-├── testbench.sv
-└── README.md
+Cadence Xcelium 25.03 with UVM 1.2 on EDA Playground, default seed, 2026-12-30:
+
+| Run | Result |
+|---|---|
+| `axi_lite_full_test` | PASS: 265 transfers (31 expected `SLVERR`), 0 errors, functional coverage 100% |
+
+Five faults were injected into the slave, one per run, to test the testbench:
+
+| Fault | Caught by |
+|---|---|
+| Byte lane 3 ignores `WSTRB` | Scoreboard |
+| Misaligned address returns `OKAY` | Scoreboard |
+| One wrong data bit when reading `0x08` | Scoreboard |
+| `BVALID` drops before `BREADY` and is lost | Assertion, then the test timeout |
+| `BVALID` drops for one cycle, then returns | Assertion only |
+
+## Reusing the agent
+
+Create an `axi_lite_config`, set `vif` and, for a bus that another master drives, `is_active = UVM_PASSIVE`; store it with `uvm_config_db` under the name `cfg` for the agent.
+
+## Run with Cadence Xcelium
+
+```bash
+cd sim
+bash run_xrun.sh full 1
 ```
 
-## Running on EDA Playground
+## Run on EDA Playground
 
-1. Select `SystemVerilog/Verilog`.
-2. Select `UVM 1.2` under UVM/OVM.
-3. Select `Cadence Xcelium 25.03`.
-4. Paste `design.sv` into the Design pane.
-5. Paste `testbench.sv` into the Testbench pane.
-6. Use the following compile options:
+Playground keeps all files in one folder, and the packages include their files by name, so no edit is needed.
 
-```text
--access +rwc -coverage all -top tb_top
-```
+1. Select `SystemVerilog/Verilog`, `UVM 1.2` and a simulator that supports UVM, such as Cadence Xcelium.
+2. Paste `rtl/axi4_lite_slave.sv` into `design.sv` and `sim/eda_testbench.sv` into `testbench.sv`.
+3. With the `+` button of the testbench pane, upload the files of `vip/`, `env/`, `tests/` and `tb/`.
+4. Compile options: `-access +rwc -coverage all -top tb_top`. Run options: `+UVM_TESTNAME=axi_lite_full_test`.
+5. The run passes when it prints `FINAL_RESULT TEST PASSED` and `UVM_ERROR : 0`.
 
-7. Leave Run Options empty.
-8. Enable `Open EPWave after run`.
-9. Click `Run`.
+## Limits
 
-## Expected Result
-
-```text
-Transactions=67 Successful=65 Expected_errors=2 Errors=0
-Functional coverage: 100.00%
-FINAL_RESULT TEST PASSED
-UVM_ERROR : 0
-UVM_FATAL : 0
-```
-
-## Important Waveform Signals
-
-- `axi_if.aclk`, `axi_if.aresetn`
-- `axi_if.awaddr`, `axi_if.awvalid`, `axi_if.awready`
-- `axi_if.wdata`, `axi_if.wstrb`, `axi_if.wvalid`, `axi_if.wready`
-- `axi_if.bresp`, `axi_if.bvalid`, `axi_if.bready`
-- `axi_if.araddr`, `axi_if.arvalid`, `axi_if.arready`
-- `axi_if.rdata`, `axi_if.rresp`, `axi_if.rvalid`, `axi_if.rready`
-- `dut.registers[0]` through `dut.registers[3]`
-
-## Skills Demonstrated
-
-- AMBA AXI4-Lite protocol fundamentals
-- Five-channel ready/valid handshaking
-- Independent write-address and write-data handling
-- Byte-enable writes with `WSTRB`
-- UVM sequence, driver, monitor, agent and environment development
-- Reference-model scoreboard
-- Protocol assertions
-- Constrained-random verification
-- Functional and cross coverage
-- Cadence Xcelium simulation and EPWave analysis
+One outstanding transfer at a time; the driver does not issue a read and a write in parallel.
